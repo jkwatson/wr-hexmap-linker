@@ -1,0 +1,8 @@
+Hexmap Linker
+Copyright 2026 jkwatson
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This product bundles PDF.js 3.11.174 (https://github.com/mozilla/pdf.js),
+Copyright Mozilla Foundation, licensed under the Apache License, Version 2.0.
+See vendor/pdfjs-LICENSE.

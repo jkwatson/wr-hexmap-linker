@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hexmap Linker</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header id="topbar">
+  <div class="brand">Hexmap<span>Linker</span></div>
+  <div class="search-wrap">
+    <input id="search" type="search" placeholder="Find hex or place… ( / )" autocomplete="off" spellcheck="false" disabled>
+    <ul id="search-results" hidden></ul>
+  </div>
+  <label class="toggle"><input id="show-keyed" type="checkbox" checked> Mark keyed hexes</label>
+  <div class="spacer"></div>
+  <span id="status" class="status"></span>
+  <button id="btn-calibrate" class="ghost" disabled>Calibrate grid</button>
+  <button id="btn-files" class="ghost">Files</button>
+</header>
+
+<main id="layout">
+  <section id="map-pane">
+    <div id="viewport" tabindex="0">
+      <div id="stage">
+        <img id="map-img" alt="" draggable="false">
+        <svg id="overlay" xmlns="http://www.w3.org/2000/svg">
+          <g id="g-grid"></g>
+          <g id="g-keyed"></g>
+          <g id="g-calib"></g>
+          <polygon id="hover-hex" points=""></polygon>
+          <g id="sel"><polygon id="sel-halo" points=""></polygon><polygon id="sel-hex" points=""></polygon></g>
+        </svg>
+      </div>
+    </div>
+    <div id="tooltip" hidden></div>
+    <div class="map-controls">
+      <button id="zoom-in" title="Zoom in (+)">+</button>
+      <button id="zoom-out" title="Zoom out (−)">−</button>
+      <button id="zoom-fit" title="Fit map (0)">⤢</button>
+    </div>
+  </section>
+
+  <div id="splitter" title="Drag to resize"></div>
+
+  <section id="doc-pane">
+    <div id="entry-head">
+      <div class="entry-empty">Click a hex on the map.</div>
+    </div>
+    <div id="doc-toolbar" hidden>
+      <button id="pg-prev" title="Previous page ([)">◀</button>
+      <span id="pg-label"></span>
+      <button id="pg-next" title="Next page (])">▶</button>
+      <span class="sep"></span>
+      <button id="doc-zoom-out" title="Smaller text">A−</button>
+      <button id="doc-zoom-in" title="Larger text">A+</button>
+      <span class="spacer"></span>
+      <a id="open-native" target="_blank" rel="noopener">Open in PDF viewer ↗</a>
+    </div>
+    <div id="doc-scroll"><div id="doc-pages"></div></div>
+  </section>
+</main>
+
+<div id="welcome" class="modal-backdrop">
+  <div class="modal">
+    <h1>Hexmap Linker</h1>
+    <p class="lede">Click a hex on a map and read its entry in the book. Choose a hex-numbered map image and the PDF that describes it. Both stay on your computer; nothing is uploaded.</p>
+    <div id="reopen-wrap" hidden>
+      <button id="btn-reopen" class="primary"></button>
+      <div class="or">or choose files · <button id="btn-forget" class="linklike">forget saved copy</button></div>
+    </div>
+    <div class="drops">
+      <label class="drop" id="drop-img">
+        <input type="file" accept="image/*" hidden>
+        <span class="drop-title">Map image</span>
+        <span class="drop-name">Drop or click to choose a JPG/PNG</span>
+      </label>
+      <label class="drop" id="drop-pdf">
+        <input type="file" accept="application/pdf,.pdf" hidden>
+        <span class="drop-title">Guide PDF</span>
+        <span class="drop-name">Drop or click to choose a PDF</span>
+      </label>
+    </div>
+    <p class="fine">The PDF's bookmarks are used to find hex entries: anything under a <em>Hex Key</em> bookmark titled like <code>643. Rock Eaters</code>. A map it doesn't recognize can be calibrated by clicking two hexes. <a href="https://github.com/jkwatson/wr-hexmap-linker" target="_blank" rel="noopener">Source and help on GitHub</a>.</p>
+    <p id="load-msg" class="load-msg" role="status" hidden></p>
+    <div class="modal-actions">
+      <button id="btn-welcome-close" class="ghost" hidden>Close</button>
+      <button id="btn-go" class="primary" disabled>Open map</button>
+    </div>
+  </div>
+</div>
+
+<div id="calib" class="card" hidden>
+  <h2>Calibrate grid</h2>
+  <ol>
+    <li>Zoom in and click the <b>center</b> of a hex near one corner, then type its number.</li>
+    <li>Do the same for a hex far away, in a different row <i>and</i> column.</li>
+    <li>Check that the red outline matches the map, then flip the settings below if it doesn't.</li>
+  </ol>
+  <div class="calib-points">
+    <div>A: <span id="cal-a">—</span></div>
+    <div>B: <span id="cal-b">—</span></div>
+  </div>
+  <div class="row">
+    <label>Hexes <select id="cal-orient"><option value="flat">flat-topped (columns)</option><option value="pointy">pointy-topped (rows)</option></select></label>
+  </div>
+  <div class="row">
+    <label>Shifted <select id="cal-shift"><option value="odd">odd columns/rows</option><option value="even">even columns/rows</option></select></label>
+  </div>
+  <div class="row">
+    <label>Bookmark prefix <input id="cal-prefix" size="3" placeholder="none"></label>
+  </div>
+  <div class="modal-actions">
+    <button id="cal-reset" class="ghost">Reset points</button>
+    <button id="cal-cancel" class="ghost">Cancel</button>
+    <button id="cal-save" class="primary" disabled>Save</button>
+  </div>
+</div>
+
+<script src="vendor/pdf.min.js"></script>
+<script src="vendor/pdf.worker.embed.js"></script>
+<script src="presets.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
