@@ -518,6 +518,7 @@ async function reconcileInBackground() {
   }
   S.reconciled = true;
   updateStatus();
+  startTextIndex(doc);
 }
 
 function updateStatus() {
@@ -525,7 +526,10 @@ function updateStatus() {
   const prefix = (S.grid.prefix || "").toUpperCase();
   const other = (S.rawEntries || []).filter((e) => e.prefix !== prefix);
   const pfx = [...new Set(other.map((e) => e.prefix || "none"))].join(", ");
-  setStatus(`${S.entries.size} keyed hexes` + (other.length ? ` · ${other.length} more under prefix ${pfx}` : "") + (S.reconciled ? "" : " · checking headings…"));
+  const T = S.text;
+  const textNote = !S.reconciled ? " · checking headings…"
+    : T && T.doc === S.pdf && !T.ready ? ` · indexing text ${Math.round((T.progress || 0) * 100)}%` : "";
+  setStatus(`${S.entries.size} keyed hexes` + (other.length ? ` · ${other.length} more under prefix ${pfx}` : "") + textNote);
 }
 
 function drawKeyed() {
@@ -699,8 +703,9 @@ function nearbyEntries(n, radius = 3, limit = 8) {
 
 function setSelPoints(pts) { el.sel.setAttribute("points", pts); el.selHalo.setAttribute("points", pts); }
 
-function selectHex(n, { center = true } = {}) {
+function selectHex(n, { center = true, find = null } = {}) {
   if (!S.grid) return;
+  S.doc.find = find;
   S.sel = n;
   setSelPoints(Grid.points(S.grid, ...hexCR(n)));
   // Replay the pulse so each new selection catches the eye.
@@ -717,8 +722,10 @@ function selectHex(n, { center = true } = {}) {
   if (e) {
     el.head.innerHTML = `<div class="entry-title"><span class="hx">${esc(label)}</span><h2>${esc(e.name)}</h2></div>
       <div class="entry-meta">${e.region ? `<a data-page="${e.regionPage ?? ""}">${esc(e.region)}</a> · ` : ""}page ${esc(pageName(e.pageIndex))}${e.unbookmarked ? ` · <span title="Found by its heading; the PDF has no bookmark for it">no bookmark</span>` : ""}${e.bookmarkNum != null ? ` · <span title="The PDF bookmark has a different number than the printed heading">bookmark says ${esc(fmtHex(e.bookmarkNum, S.grid.prefix))}</span>` : ""}</div>${nearHtml}`;
+    if (find) el.head.insertAdjacentHTML("beforeend", findMeta(find));
     S.doc.entry = e;
-    S.doc.start = e.pageIndex;
+    // Show the entry's first page unless the match is further on.
+    S.doc.start = find && (find.page < e.pageIndex || find.page > e.pageIndex + 1) ? find.page : e.pageIndex;
     renderDoc(true);
   } else {
     el.head.innerHTML = `<div class="entry-title"><span class="hx">${esc(label)}</span><h2 style="color:var(--muted);font-weight:400">No keyed entry</h2></div>${nearHtml}`;
@@ -729,7 +736,7 @@ function selectHex(n, { center = true } = {}) {
 el.head.addEventListener("click", (ev) => {
   const a = ev.target.closest("a"); if (!a) return;
   if (a.dataset.hex) selectHex(+a.dataset.hex, { center: true });
-  else if (a.dataset.page !== "" && a.dataset.page != null) { S.doc.entry = null; S.doc.start = +a.dataset.page; renderDoc(true); }
+  else if (a.dataset.page !== "" && a.dataset.page != null) { S.doc.entry = null; S.doc.find = null; S.doc.start = +a.dataset.page; renderDoc(true); }
 });
 
 const pageName = (i) => (S.pageLabels && S.pageLabels[i]) || String(i + 1);
@@ -754,7 +761,7 @@ async function renderDoc(scrollToEntry) {
   const avail = el.scroll.clientWidth - 24 - 14;
   const dpr = window.devicePixelRatio || 1;
   const nodes = [];
-  let markerY = null, markerNode = null;
+  let markerY = null, markerNode = null, findY = null, findNode = null;
   for (const i of idxs) {
     const page = await S.pdf.getPage(i + 1);
     if (seq !== S.doc.seq) return;
@@ -787,9 +794,26 @@ async function renderDoc(scrollToEntry) {
         markerY = Math.max(0, y); markerNode = wrap;
       }
     }
+    const f = S.doc.find;
+    if (f) {
+      const cssVp = page.getViewport({ scale: cssScale });
+      const boxes = await findText(page, f);
+      if (seq !== S.doc.seq) return;
+      for (const b of boxes) {
+        const [x0, y0] = cssVp.convertToViewportPoint(b.x, b.y + b.h * 0.95);
+        const [x1, y1] = cssVp.convertToViewportPoint(b.x + b.w, b.y - b.h * 0.25);
+        const box = document.createElement("div"); box.className = "hit find";
+        Object.assign(box.style, { left: (x0 - 2) + "px", top: (y0 - 1) + "px", width: (x1 - x0 + 4) + "px", height: (y1 - y0 + 2) + "px" });
+        wrap.appendChild(box);
+        if (findNode == null && i === f.page) { findY = y0; findNode = wrap; }
+      }
+    }
   }
   el.pages.replaceChildren(...nodes.map((x) => x.wrap));
-  if (scrollToEntry) el.scroll.scrollTop = markerNode ? markerNode.offsetTop + markerY - 20 : 0;
+  if (scrollToEntry) {
+    if (findNode) el.scroll.scrollTop = findNode.offsetTop + findY - el.scroll.clientHeight * 0.3;
+    else el.scroll.scrollTop = markerNode ? markerNode.offsetTop + markerY - 20 : 0;
+  }
   else el.scroll.scrollTop = prevScroll;
   for (const x of nodes) {
     if (seq !== S.doc.seq) return;
@@ -837,48 +861,237 @@ splitter.addEventListener("pointerdown", (e) => {
   splitter.addEventListener("pointermove", move); splitter.addEventListener("pointerup", up);
 });
 
+// ---------------------------------------------------------------- full-text index
+// Plain text of every page (whitespace collapsed) plus a lowercase copy: ~1-3 MB for a
+// 300-page book. Cached in IndexedDB per PDF fingerprint so Reopen skips extraction.
+const TEXT_VERSION = 1;
+const HEAD_RE = /^([A-Za-z]?)(\d{1,5})\.(\s|$)/;
+
+async function flattenOutline(doc) {
+  const out = [], jobs = [];
+  (function walk(items, depth, underHexKey) {
+    for (const it of items || []) {
+      const hk = /^\s*hex\s*key\s*$/i.test(it.title);
+      if (!underHexKey) jobs.push(resolveDest(doc, it.dest).then((d) => { if (d) out.push({ title: it.title.trim(), page: d.pageIndex, depth }); }));
+      walk(it.items, depth + 1, underHexKey || hk);
+    }
+  })((await doc.getOutline()) || [], 0, false);
+  await Promise.all(jobs);
+  return out.sort((a, b) => a.page - b.page || a.depth - b.depth);
+}
+
+async function extractText(doc, onProgress) {
+  const pages = [], heads = [];
+  for (let i = 0; i < doc.numPages; i++) {
+    if (doc !== S.pdf) return null;
+    let s = "";
+    const hs = [];
+    try {
+      const page = await doc.getPage(i + 1);
+      const tc = await page.getTextContent();
+      for (const t of tc.items) {
+        if (t.str == null) continue;
+        const str = t.str.replace(/\s+/g, " ");
+        const m = str.trim().match(HEAD_RE);
+        if (m) { if (s && !s.endsWith(" ")) s += " "; hs.push([s.length, m[1].toUpperCase(), +m[2]]); }
+        s += s.endsWith(" ") && str.startsWith(" ") ? str.slice(1) : str;
+        if (t.hasEOL && !s.endsWith(" ")) s += " ";
+      }
+      page.cleanup();
+    } catch (e) { console.warn("No text for page", i + 1, e); }
+    pages.push(s); heads.push(hs);
+    if (i % 8 === 7) onProgress((i + 1) / doc.numPages);
+  }
+  return { v: TEXT_VERSION, pages, heads, outline: await flattenOutline(doc) };
+}
+
+async function startTextIndex(doc) {
+  const T = S.text = { doc, ready: false, progress: 0 };
+  updateStatus();
+  try {
+    const fp = (doc.fingerprints && doc.fingerprints[0]) || doc.fingerprint || null;
+    const key = fp ? "text:" + fp : null;
+    let data = key ? await idb.get(key) : null;
+    if (!data || data.v !== TEXT_VERSION || data.pages.length !== doc.numPages) {
+      data = await extractText(doc, (f) => { T.progress = f; updateStatus(); });
+      if (!data) return;
+      if (key) idb.set(key, data);
+    }
+    if (S.text !== T) return;
+    Object.assign(T, data);
+    T.lower = data.pages.map((t) => t.toLowerCase());
+    indexHeadings(T);
+    T.ready = true;
+  } catch (e) { console.warn("Text index failed", e); }
+  updateStatus();
+  if (document.activeElement === el.search && el.search.value.trim()) runSearch();
+}
+
+// Map heading positions in the text to entries, so a match can say which hex it's in.
+function indexHeadings(T) {
+  const byKey = new Map(S.rawEntries.map((e) => [e.prefix + e.num, e]));
+  T.marks = T.heads.map((hs, i) => hs
+    .map(([off, p, n]) => ({ off, e: byKey.get(p + n) }))
+    .filter((m) => m.e && (m.e.pageIndex === i || m.e.pageIndex === i - 1)));
+}
+
+// Which entry (or, failing that, which bookmarked section) a text position belongs to.
+function locateText(p, off) {
+  const T = S.text;
+  let m = null;
+  for (const x of T.marks[p]) if (x.off <= off) m = x;
+  if (!m) {
+    const sec = (S.sections || []).find((s) => p >= s.start && p <= s.end);
+    if (sec) for (let i = p - 1; i >= sec.start && !m; i--) { const ms = T.marks[i]; if (ms.length) m = ms[ms.length - 1]; }
+  }
+  if (m) return { where: "entry", e: m.e, key: "e:" + m.e.prefix + m.e.num };
+  let o = null;
+  for (const it of T.outline) { if (it.page <= p) o = it; else break; }
+  return o ? { where: "section", title: o.title, key: "o:" + o.page + o.title }
+           : { where: "section", title: "Page " + pageName(p), key: "p:" + p };
+}
+
+function snippet(p, off, len) {
+  const t = S.text.pages[p];
+  let a = Math.max(0, off - 55), b = Math.min(t.length, off + len + 75);
+  if (a > 0) { const k = t.indexOf(" ", a); if (k >= 0 && k < off) a = k + 1; }
+  if (b < t.length) { const k = t.lastIndexOf(" ", b); if (k > off + len) b = k; }
+  return (a > 0 ? "…" : "") + esc(t.slice(a, off)) + "<mark>" + esc(t.slice(off, off + len)) + "</mark>" + esc(t.slice(off + len, b)) + (b < t.length ? "…" : "");
+}
+
+// Substring search over the page texts, grouped by entry/section in book order.
+// wholeNumber: "134" must not match inside "1341".
+function bodySearch(q, { exclude = new Set(), wholeNumber = false } = {}) {
+  const T = S.text;
+  const ql = q.toLowerCase().replace(/\s+/g, " ").trim();
+  const groups = new Map();
+  let total = 0;
+  for (let p = 0; p < T.lower.length && total < 3000; p++) {
+    const L = T.lower[p];
+    for (let k = L.indexOf(ql); k >= 0 && total < 3000; k = L.indexOf(ql, k + ql.length)) {
+      if (wholeNumber && (/\d/.test(L[k - 1] || "") || /\d/.test(L[k + ql.length] || ""))) continue;
+      total++;
+      const loc = locateText(p, k);
+      if (loc.where === "entry" && exclude.has(loc.e.prefix + loc.e.num)) continue;
+      let g = groups.get(loc.key);
+      if (!g) groups.set(loc.key, g = { ...loc, hits: [] });
+      g.hits.push({ page: p, off: k });
+    }
+  }
+  return { groups: [...groups.values()], len: ql.length, ql };
+}
+
+const findMeta = (f) => `<div class="entry-meta find-meta">Highlighting “${esc(f.q)}” · ${f.count} match${f.count === 1 ? "" : "es"} here</div>`;
+
+// Boxes (PDF space) for the query on one page. A match that spans several text items is
+// marked at the item holding its first word.
+async function findText(page, f) {
+  let tc; try { tc = await page.getTextContent(); } catch { return []; }
+  const ql = f.q.toLowerCase().replace(/\s+/g, " ").trim();
+  const out = [];
+  const scan = (needle) => {
+    for (const t of tc.items) {
+      if (!t.str) continue;
+      const L = t.str.toLowerCase().replace(/\s/g, " "), n = L.length || 1, h = t.height || Math.abs(t.transform[3]);
+      for (let k = L.indexOf(needle); k >= 0; k = L.indexOf(needle, k + needle.length)) {
+        if (f.wholeNumber && (/\d/.test(L[k - 1] || "") || /\d/.test(L[k + needle.length] || ""))) continue;
+        out.push({ x: t.transform[4] + t.width * k / n, y: t.transform[5], w: Math.max(t.width * needle.length / n, 6), h });
+      }
+    }
+  };
+  scan(ql);
+  if (!out.length && ql.includes(" ")) scan(ql.split(" ").sort((a, b) => b.length - a.length)[0]);
+  return out;
+}
+
 // ---------------------------------------------------------------- search
 let results = [], active = 0;
+const BODY_MAX = 12;
 function runSearch() {
   const q = el.search.value.trim();
   results = [];
   if (q && S.grid) {
     const n = parseHex(q);
+    let names, bodyQ = null, wholeNumber = false, sepLabel = "Mentioned in the text";
     if (n != null) {
       const digits = q.replace(/^[A-Za-z]\s*/, "");
-      results = S.entryList.filter((e) => String(e.num).startsWith(String(+digits)) || e.label.replace(/^[A-Z]/, "").startsWith(digits));
-      if (!S.entries.has(n)) results.unshift({ num: n, label: fmtHex(n, S.grid.prefix), name: "Go to hex", region: "", plain: true });
+      names = S.entryList.filter((e) => String(e.num).startsWith(String(+digits)) || e.label.replace(/^[A-Z]/, "").startsWith(digits));
+      if (!S.entries.has(n)) names.unshift({ num: n, label: fmtHex(n, S.grid.prefix), name: "Go to hex", region: "", plain: true });
+      if (digits.length >= 3) { bodyQ = digits.replace(/^0+(?=\d{3})/, ""); wholeNumber = true; sepLabel = `Text that mentions ${fmtHex(n, S.grid.prefix)}`; }
     } else {
       const ql = q.toLowerCase();
-      results = S.entryList
+      names = S.entryList
         .map((e) => ({ e, i: e.name.toLowerCase().indexOf(ql), ri: e.region.toLowerCase().indexOf(ql) }))
         .filter((x) => x.i >= 0 || x.ri >= 0)
         .sort((a, b) => (a.i < 0) - (b.i < 0) || (a.i === 0 ? -1 : 0) - (b.i === 0 ? -1 : 0) || a.e.num - b.e.num)
         .map((x) => x.e);
+      if (q.length >= 3) bodyQ = q;
     }
-    results = results.slice(0, 14);
+    names = names.map((e) => ({ kind: "hex", ...e, e }));
+    if (bodyQ == null) results = names.slice(0, 14);
+    else {
+      results = names.slice(0, 8);
+      if (S.text && S.text.ready) {
+        // Skip text inside entries already listed by name (or the hex itself).
+        const exclude = new Set(results.filter((r) => !r.plain).map((r) => r.prefix + r.num));
+        if (n != null && S.entries.has(n)) exclude.add(S.entries.get(n).prefix + n);
+        const { groups, len } = bodySearch(bodyQ, { exclude, wholeNumber });
+        if (groups.length) {
+          const more = groups.length - BODY_MAX;
+          results.push({ kind: "sep", label: sepLabel + (more > 0 ? ` · first ${BODY_MAX} of ${groups.length} places` : "") });
+          for (const g of groups.slice(0, BODY_MAX)) results.push({ kind: "body", g, len, q: bodyQ, wholeNumber });
+        }
+      } else if (S.text) {
+        results.push({ kind: "sep", label: `Indexing the book's text… ${Math.round((S.text.progress || 0) * 100)}%` });
+      }
+    }
   }
-  active = 0;
+  active = results.findIndex((r) => r.kind !== "sep");
   renderResults();
 }
 function renderResults() {
   el.results.hidden = !results.length;
-  el.results.innerHTML = results.map((e, i) =>
-    `<li data-i="${i}" class="${i === active ? "active" : ""}"><span class="hx">${esc(e.label)}</span><span>${esc(e.name)}</span><span class="rg">${esc(e.region || "")}</span></li>`).join("");
+  el.results.innerHTML = results.map((r, i) => {
+    const cls = i === active ? "active" : "";
+    if (r.kind === "sep") return `<li class="sep">${esc(r.label)}</li>`;
+    if (r.kind === "body") {
+      const g = r.g, h = g.hits[0];
+      const head = g.where === "entry"
+        ? `<span class="hx">${esc(fmtHex(g.e.num, g.e.prefix))}</span><span>${esc(g.e.name)}</span>`
+        : `<span class="hx pg">p.${esc(pageName(h.page))}</span><span>${esc(g.title)}</span>`;
+      return `<li data-i="${i}" class="body ${cls}"><div class="bh">${head}<span class="rg">${g.hits.length > 1 ? g.hits.length + " matches" : ""}</span></div><div class="snip">${snippet(h.page, h.off, r.len)}</div></li>`;
+    }
+    return `<li data-i="${i}" class="${cls}"><span class="hx">${esc(r.label)}</span><span>${esc(r.name)}</span><span class="rg">${esc(r.region || "")}</span></li>`;
+  }).join("");
+  const a = el.results.querySelector("li.active");
+  if (a) a.scrollIntoView({ block: "nearest" });
+}
+function moveActive(d) {
+  for (let i = active + d; i >= 0 && i < results.length; i += d) if (results[i].kind !== "sep") { active = i; break; }
+  renderResults();
 }
 function pickResult(i) {
-  const e = results[i]; if (!e) return;
+  const r = results[i]; if (!r || r.kind === "sep") return;
   el.search.value = ""; results = []; renderResults(); el.search.blur();
-  selectHex(e.num, { center: true });
+  if (r.kind !== "body") return selectHex(r.num, { center: true });
+  const g = r.g, h = g.hits[0];
+  const find = { q: r.q, page: h.page, count: g.hits.length, wholeNumber: r.wholeNumber };
+  const onMap = g.where === "entry" && S.entries.has(g.e.num) && S.entries.get(g.e.num).prefix === g.e.prefix;
+  if (onMap) return selectHex(g.e.num, { center: true, find });
+  // A match outside this map's hexes: show the page itself.
+  const title = g.where === "entry" ? `${fmtHex(g.e.num, g.e.prefix)} ${g.e.name}` : g.title;
+  el.head.innerHTML = `<div class="entry-title"><span class="hx">p. ${esc(pageName(h.page))}</span><h2>${esc(title)}</h2></div>${findMeta(find)}`;
+  S.doc.entry = null; S.doc.find = find; S.doc.start = h.page;
+  renderDoc(true);
 }
 el.search.addEventListener("input", runSearch);
 el.search.addEventListener("keydown", (e) => {
-  if (e.key === "ArrowDown") { active = Math.min(active + 1, results.length - 1); renderResults(); e.preventDefault(); }
-  else if (e.key === "ArrowUp") { active = Math.max(active - 1, 0); renderResults(); e.preventDefault(); }
+  if (e.key === "ArrowDown") { moveActive(1); e.preventDefault(); }
+  else if (e.key === "ArrowUp") { moveActive(-1); e.preventDefault(); }
   else if (e.key === "Enter") pickResult(active);
   else if (e.key === "Escape") { el.search.value = ""; results = []; renderResults(); el.search.blur(); }
 });
-el.results.addEventListener("mousedown", (e) => { const li = e.target.closest("li"); if (li) { e.preventDefault(); pickResult(+li.dataset.i); } });
+el.results.addEventListener("mousedown", (e) => { const li = e.target.closest("li"); if (li) { e.preventDefault(); if (li.dataset.i != null) pickResult(+li.dataset.i); } });
 el.search.addEventListener("blur", () => setTimeout(() => { el.results.hidden = true; }, 100));
 el.search.addEventListener("focus", () => { if (results.length) el.results.hidden = false; });
 
@@ -975,7 +1188,7 @@ window.addEventListener("keydown", (e) => {
 });
 
 // Exposed for automated tests.
-window.__hexmap = { S, Grid, fmtHex, selectHex, setPicked, openMap, findHeading, idb, initWelcome, rememberFiles };
+window.__hexmap = { runSearch, bodySearch, S, Grid, fmtHex, selectHex, setPicked, openMap, findHeading, idb, initWelcome, rememberFiles };
 
 initWelcome();
 })();

@@ -13,9 +13,9 @@ It was built for the *Game Master's Guide to the Western Reaches* (Shadowdark RP
 1. Open the app, then choose (or drag in) the map image and the guide PDF.
 2. Click a hex to see its entry: the PDF page, scrolled to the heading.
 3. Keyed hexes are tinted. Hover a hex for its name. Hexes without an entry list the nearest keyed hexes.
-4. Press `/` to search by hex number (`1041`) or name (`wyvern`). Other keys: `+` `-` `0` to zoom, `[` `]` to turn pages.
+4. Press `/` to search. A name (`wyvern`) lists matching hexes first, then every place in the book's text that mentions it, grouped by hex entry with a snippet. A hex number (`1341`) jumps to that hex and lists the entries that refer to it. Picking a text result highlights the matches on the page. Other keys: `+` `-` `0` to zoom, `[` `]` to turn pages.
 
-After the first visit, **Reopen** loads a copy saved in your browser's storage. **Forget saved copy** deletes it.
+After the first visit, **Reopen** loads a copy saved in your browser's storage, along with the book's extracted text (about 1 MB) for search. **Forget saved copy** deletes it.
 
 The app also works offline: download the repo and open `index.html` directly from disk.
 
