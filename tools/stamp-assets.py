@@ -21,7 +21,7 @@ def stamp(m):
     h = hashlib.sha256(f.read_bytes()).hexdigest()[:10]
     return f'{attr}="{path}?v={h}"'
 
-new = re.sub(r'\b(src|href)="((?!https?:|//|#)[^"?]+\.(?:js|css))(?:\?v=[^"]*)?"', stamp, html)
+new = re.sub(r'\b(src|href)="((?!https?:|//|#)[^"?]+\.(?:js|css|svg|png))(?:\?v=[^"]*)?"', stamp, html)
 if "--check" in sys.argv:
     sys.exit(0 if new == html else 1)
 if new != html:

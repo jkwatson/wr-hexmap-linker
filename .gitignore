@@ -4,5 +4,7 @@
 *.jpeg
 *.png
 !docs/*.png
+!favicon-32.png
+!apple-touch-icon.png
 .DS_Store
 Thumbs.db
