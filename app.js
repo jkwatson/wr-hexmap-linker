@@ -697,10 +697,17 @@ const applyShowKeyed = () => { document.body.classList.toggle("hide-keyed", !sho
 showKeyed.addEventListener("change", applyShowKeyed); applyShowKeyed();
 
 // ---------------------------------------------------------------- view (pan / zoom)
+let movingT = 0;
+function markMoving() {
+  el.stage.classList.add("moving");
+  clearTimeout(movingT);
+  movingT = setTimeout(() => el.stage.classList.remove("moving"), 250);
+}
 const saveView = debounce(() => { if (S.mapKey) store.set("view." + S.mapKey, { view: S.view, sel: S.sel }); }, 400);
 function applyView() {
   const { s, tx, ty } = S.view;
   el.stage.style.transform = `translate(${tx}px, ${ty}px) scale(${s})`;
+  markMoving();
   el.stage.classList.toggle("lod-low", s < LOD_SCALE * 1.2 && !!document.querySelector("#map-low"));
   Tiles.schedule();
   if (S.calib) drawCalibGrid();

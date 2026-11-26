@@ -81,7 +81,10 @@ code { font-family: ui-monospace, Consolas, monospace; font-size: .9em; backgrou
 #viewport { position: absolute; inset: 0; overflow: hidden; cursor: grab; touch-action: none; outline: none; }
 #viewport.panning { cursor: grabbing; }
 #viewport.calibrating { cursor: crosshair; }
-#stage { position: absolute; left: 0; top: 0; transform-origin: 0 0; will-change: transform; }
+#stage { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+/* Promote the stage to its own layer only while it moves: a permanent hint makes Chrome keep
+   the whole map rasterized at whatever zoom it was first drawn (hundreds of MB). */
+#stage.moving { will-change: transform; }
 #map-low { position: absolute; left: 0; top: 0; display: none; }
 #map-bg { position: absolute; left: 0; top: 0; }
 #map-tiles { position: absolute; left: 0; top: 0; }
