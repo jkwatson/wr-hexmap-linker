@@ -6,7 +6,7 @@ Click a hex on a hexcrawl map and read that hex's entry in the book.
 
 You supply the map image and the PDF. Both stay in your browser and nothing is uploaded. This repository contains no game content; you need your own copy of the book.
 
-It was built for the *Game Master's Guide to the Western Reaches* (Shadowdark RPG, The Arcane Library), whose grid is built in. Other hexcrawls whose PDFs bookmark their hex entries work too, after a quick calibration.
+It was built for the *Game Master's Guide to the Western Reaches* (Shadowdark RPG, The Arcane Library). Grids for both of its maps are built in: the GM map of the Reaches and the Morzomotha underworld map (its `M`-numbered hexes). Other hexcrawls whose PDFs bookmark their hex entries work too, after a quick calibration.
 
 ## Using it
 

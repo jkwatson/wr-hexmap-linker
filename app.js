@@ -525,11 +525,11 @@ function updateStatus() {
   if (!S.grid) return setStatus("Grid not calibrated");
   const prefix = (S.grid.prefix || "").toUpperCase();
   const other = (S.rawEntries || []).filter((e) => e.prefix !== prefix);
-  const pfx = [...new Set(other.map((e) => e.prefix || "none"))].join(", ");
+  const maps = new Set(other.map((e) => e.prefix)).size;
   const T = S.text;
   const textNote = !S.reconciled ? " · checking headings…"
     : T && T.doc === S.pdf && !T.ready ? ` · indexing text ${Math.round((T.progress || 0) * 100)}%` : "";
-  setStatus(`${S.entries.size} keyed hexes` + (other.length ? ` · ${other.length} more under prefix ${pfx}` : "") + textNote);
+  setStatus(`${S.entries.size} keyed hexes` + (other.length ? ` · ${other.length} more on ${maps > 1 ? "other maps" : "another map"}` : "") + textNote);
 }
 
 function drawKeyed() {
