@@ -7,6 +7,7 @@
 // Hex ids are column*100 + row, e.g. column 6 row 43 -> "643".
 // prefix: the letter in front of bookmark ids that belong to this map ("" for none; e.g. "M" for M010).
 // updated: when the grid last changed; calibrations a user saved before this are discarded.
+// start: optional { hex, across } the map opens on: that hex centered, ~`across` hexes wide.
 window.HEXMAP_PRESETS = [
   {
     name: "Western Reaches GM Map (A0)",
@@ -21,6 +22,7 @@ window.HEXMAP_PRESETS = [
       dy: 174.43,
       prefix: "",
     },
+    start: { hex: 1334, across: 12 },   // The City of Masks
   },
   {
     // No numbers are printed on this map. Spacing measured from its grid lines; numbering
@@ -38,5 +40,6 @@ window.HEXMAP_PRESETS = [
       dy: 282.2,
       prefix: "M",
     },
+    start: { hex: 501, across: 8 },     // M501: "New arrivals enter through the tunnel in hex M501" (p. 72)
   },
 ];

@@ -162,6 +162,10 @@ const idb = {
     const db = await this.open(); if (!db) return;
     return new Promise((res) => { try { const tx = db.transaction("kv", "readwrite"); tx.objectStore("kv").delete(k); tx.oncomplete = res; tx.onerror = res; } catch { res(); } });
   },
+  async delPrefix(prefix) {
+    const db = await this.open(); if (!db) return;
+    return new Promise((res) => { try { const tx = db.transaction("kv", "readwrite"); tx.objectStore("kv").delete(IDBKeyRange.bound(prefix, prefix + "\uffff")); tx.oncomplete = res; tx.onerror = res; } catch { res(); } });
+  },
   async get(k) {
     const db = await this.open(); if (!db) return null;
     return new Promise((res) => { const rq = db.transaction("kv").objectStore("kv").get(k); rq.onsuccess = () => res(rq.result); rq.onerror = () => res(null); });
@@ -262,6 +266,7 @@ async function initWelcome() {
 
 $("#btn-forget").addEventListener("click", async () => {
   await idb.del("files"); await idb.del("last");
+  await idb.delPrefix("tile:"); await idb.delPrefix("tilemeta:");
   $("#reopen-wrap").hidden = true;
   loadMsg("Saved copy removed.");
 });
@@ -289,7 +294,7 @@ async function openMap() {
   show();
   try {
     await Promise.all([
-      loadImage(S.imgFile).then(() => step("map", "ready")),
+      loadImage(S.imgFile, (v) => step("map", v)).then(() => step("map", "ready")),
       loadPdf(S.pdfFile, (v) => step("pdf", v)).then(() => step("pdf", "ready")),
     ]);
     loadMsg("");
@@ -306,19 +311,30 @@ async function openMap() {
 }
 
 // ---------------------------------------------------------------- loading
-async function loadImage(file) {
+async function loadImage(file, progress = () => {}) {
   if (S.img.url) URL.revokeObjectURL(S.img.url);
-  const url = URL.createObjectURL(file);
-  // onload rather than img.decode(): decode() rejects very large images that still display fine.
-  await new Promise((res, rej) => {
-    el.img.onload = res;
-    el.img.onerror = () => rej(new Error("the map image could not be loaded"));
-    el.img.src = url;
-  });
-  S.img = { w: el.img.naturalWidth, h: el.img.naturalHeight, url };
+  Tiles.reset();
+  const old = document.querySelector("#map-low"); if (old) old.remove();
+  const tiled = await loadTiled(file, progress);
+  if (tiled) {
+    S.img = { w: tiled.w, h: tiled.h, url: null, tiles: tiled };
+    el.img.removeAttribute("src"); el.img.hidden = true;
+  } else {
+    const url = URL.createObjectURL(file);
+    // onload rather than img.decode(): decode() rejects very large images that still display fine.
+    await new Promise((res, rej) => {
+      el.img.onload = res;
+      el.img.onerror = () => rej(new Error("the map image could not be loaded"));
+      el.img.src = url;
+    });
+    el.img.hidden = false;
+    S.img = { w: el.img.naturalWidth, h: el.img.naturalHeight, url };
+    el.img.width = S.img.w; el.img.height = S.img.h;
+    await buildLowRes(file);
+  }
   S.mapKey = `${S.img.w}x${S.img.h}`;
-  el.img.width = S.img.w; el.img.height = S.img.h;
-  await buildLowRes(file);
+  el.stage.style.width = S.img.w + "px"; el.stage.style.height = S.img.h + "px";
+  if (tiled) await Tiles.setup(tiled);
   el.svg.setAttribute("width", S.img.w); el.svg.setAttribute("height", S.img.h);
   el.svg.setAttribute("viewBox", `0 0 ${S.img.w} ${S.img.h}`);
   // A saved calibration wins unless the matching preset was updated after it was saved
@@ -337,6 +353,126 @@ async function loadImage(file) {
 // A quarter-size copy shown while zoomed out, so panning the whole map doesn't make the
 // browser resample a 100+ megapixel image every frame.
 const LOD_SCALE = 0.25;
+// ---------------------------------------------------------------- tiled maps
+// Very large JPEG maps (over ~20 MP) are cut into a tile pyramid once (tiler.js) and kept in
+// IndexedDB. Only the tiles on screen are decoded, so a 140 MP map costs tens of MB rather
+// than ~600 MB, which is what lets it open on a tablet.
+const TILE_MIN_PIXELS = 20e6;
+
+async function loadTiled(file, progress) {
+  if (!window.HexTiler || !window.createImageBitmap || file.size < 2e6) return null;
+  if (!/jpe?g$/i.test(file.type) && !/\.jpe?g$/i.test(file.name)) return null;
+  const key = `${file.name}|${file.size}|${file.lastModified}`;
+  const meta = await idb.get("tilemeta:" + key);
+  if (meta && meta.v === 1) return { ...meta, key };
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const info = HexTiler.parseJpeg(bytes);
+  if (!info || info.w * info.h < TILE_MIN_PIXELS) return null;
+  // Only one tiled map is kept, matching the one saved copy of the files.
+  await idb.delPrefix("tile:"); await idb.delPrefix("tilemeta:");
+  progress("preparing tiles (first time only) 0%");
+  const built = await HexTiler.build(bytes, info,
+    (k, x, y, blob) => idb.set(`tile:${key}/${k}/${x}/${y}`, blob),
+    (f) => progress(`preparing tiles (first time only) ${Math.round(f * 100)}%`));
+  await idb.set("tilemeta:" + key, built);
+  return { ...built, key };
+}
+
+const Tiles = {
+  t: null, layer: null, bg: null, bgLevel: 0, imgs: new Map(), urls: new Map(), raf: 0, gen: 0,
+  reset() {
+    this.gen++;
+    if (this.layer) this.layer.remove();
+    if (this.bg) this.bg.remove();
+    for (const u of this.urls.values()) URL.revokeObjectURL(u);
+    Object.assign(this, { t: null, layer: null, bg: null, imgs: new Map(), urls: new Map() });
+  },
+  async setup(t) {
+    this.t = t;
+    const gen = this.gen;
+    // Backdrop: the finest level that is at most ~4 MP, drawn into one canvas.
+    let k = 0;
+    while (k < t.levels - 1 && t.dims[k][0] * t.dims[k][1] > 4e6) k++;
+    this.bgLevel = k;
+    const [bw, bh] = t.dims[k];
+    const c = document.createElement("canvas");
+    c.width = bw; c.height = bh; c.id = "map-bg";
+    Object.assign(c.style, { width: t.w + "px", height: t.h + "px" });
+    const ctx = c.getContext("2d");
+    ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, bw, bh);
+    const jobs = [];
+    for (let y = 0; y * t.tile < bh; y++) for (let x = 0; x * t.tile < bw; x++) {
+      jobs.push(idb.get(`tile:${t.key}/${k}/${x}/${y}`).then(async (b) => {
+        if (!b) return;
+        const bmp = await createImageBitmap(b);
+        ctx.drawImage(bmp, x * t.tile, y * t.tile); bmp.close && bmp.close();
+      }));
+    }
+    await Promise.all(jobs);
+    if (gen !== this.gen) return;
+    this.bg = c;
+    this.layer = document.createElement("div"); this.layer.id = "map-tiles";
+    el.stage.insertBefore(this.layer, el.img);
+    el.stage.insertBefore(c, this.layer);
+  },
+  schedule() {
+    if (!this.t || this.raf) return;
+    this.raf = requestAnimationFrame(() => { this.raf = 0; this.update(); });
+  },
+  // Show the tiles of the level whose pixels best match the screen's, for the visible area.
+  update() {
+    const t = this.t; if (!t || !this.layer) return;
+    const { s, tx, ty } = S.view;
+    const dpr = window.devicePixelRatio || 1;
+    const k = clamp(Math.floor(Math.log2(1 / (s * dpr))), 0, t.levels - 1);
+    const want = new Set();
+    if (k < this.bgLevel) {
+      const r = el.viewport.getBoundingClientRect();
+      const span = t.tile * 2 ** k;                       // image pixels per tile
+      const x0 = Math.max(0, Math.floor((-tx / s) / span) - 1), x1 = Math.min(Math.ceil(t.dims[k][0] / t.tile) - 1, Math.floor(((r.width - tx) / s) / span) + 1);
+      const y0 = Math.max(0, Math.floor((-ty / s) / span) - 1), y1 = Math.min(Math.ceil(t.dims[k][1] / t.tile) - 1, Math.floor(((r.height - ty) / s) / span) + 1);
+      for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) want.add(`${k}/${x}/${y}`);
+    }
+    for (const [id, img] of this.imgs) if (!want.has(id)) { img.remove(); this.imgs.delete(id); }
+    for (const id of want) if (!this.imgs.has(id)) this.add(id);
+    this.trim(want);
+  },
+  add(id) {
+    const t = this.t;
+    const [k, x, y] = id.split("/").map(Number);
+    const f = 2 ** k;
+    const tw = Math.min(t.tile, t.dims[k][0] - x * t.tile), th = Math.min(t.tile, t.dims[k][1] - y * t.tile);
+    const img = new Image();
+    img.className = "tile"; img.alt = ""; img.draggable = false;
+    // Half a source pixel of overlap hides hairline seams between neighbours.
+    Object.assign(img.style, { left: x * t.tile * f + "px", top: y * t.tile * f + "px", width: (tw + 0.5) * f + "px", height: (th + 0.5) * f + "px" });
+    img.hidden = true;
+    img.onload = () => { img.hidden = false; };
+    this.imgs.set(id, img);
+    this.layer.appendChild(img);
+    const gen = this.gen;
+    this.url(id).then((u) => { if (u && gen === this.gen && this.imgs.get(id) === img) img.src = u; });
+  },
+  async url(id) {
+    if (this.urls.has(id)) { const u = this.urls.get(id); this.urls.delete(id); this.urls.set(id, u); return u; }
+    const b = await idb.get(`tile:${this.t.key}/${id}`);
+    if (!b) return null;
+    const u = URL.createObjectURL(b);
+    this.urls.set(id, u);
+    return u;
+  },
+  // Keep a few hundred recent tile URLs (blobs are small); drop the oldest unused ones.
+  trim(want) {
+    if (this.urls.size <= 400) return;
+    for (const [id, u] of this.urls) {
+      if (this.urls.size <= 300) break;
+      if (want.has(id)) continue;
+      URL.revokeObjectURL(u); this.urls.delete(id);
+    }
+  },
+};
+window.addEventListener("resize", () => Tiles.schedule());
+
 async function buildLowRes(file) {
   const old = document.querySelector("#map-low"); if (old) old.remove();
   if (S.img.w * S.img.h < 20e6 || !window.createImageBitmap) return;
@@ -503,8 +639,11 @@ function setupMap() {
   buildEntries();
   el.search.disabled = false;
   $("#btn-calibrate").disabled = false;
-  const v = store.get("view." + S.mapKey, null);
-  if (v) { S.view = v.view; applyView(); } else fitView();
+  // Maps with a preset start hex open there; others resume the last view.
+  const start = S.grid && S.preset && S.preset.start;
+  const v = start ? null : store.get("view." + S.mapKey, null);
+  if (start) startView(start);
+  else if (v) { S.view = v.view; applyView(); } else fitView();
   drawKeyed();
   setHover(null);
   S.sel = null; setSelPoints("");
@@ -563,12 +702,23 @@ function applyView() {
   const { s, tx, ty } = S.view;
   el.stage.style.transform = `translate(${tx}px, ${ty}px) scale(${s})`;
   el.stage.classList.toggle("lod-low", s < LOD_SCALE * 1.2 && !!document.querySelector("#map-low"));
+  Tiles.schedule();
   if (S.calib) drawCalibGrid();
   saveView();
 }
 function fitScale() {
   const r = el.viewport.getBoundingClientRect();
   return Math.min(r.width / S.img.w, r.height / S.img.h) * 0.97;
+}
+// Center a hex with about `across` hexes visible across the map pane.
+function startView({ hex, across = 12 }) {
+  const r = el.viewport.getBoundingClientRect();
+  const [x, y] = Grid.center(S.grid, ...hexCR(hex));
+  const s = clamp(r.width / (across * S.grid.dx), fitScale(), 3);
+  // Center the hex, but don't pull a map edge into the pane (e.g. a hex on the top row).
+  const fit = (pane, img, c) => img * s <= pane ? (pane - img * s) / 2 : clamp(pane / 2 - c * s, pane - img * s, 0);
+  S.view = { s, tx: fit(r.width, S.img.w, x), ty: fit(r.height, S.img.h, y) };
+  applyView();
 }
 function fitView() {
   const r = el.viewport.getBoundingClientRect(), s = fitScale();
@@ -1203,7 +1353,7 @@ window.addEventListener("keydown", (e) => {
 });
 
 // Exposed for automated tests.
-window.__hexmap = { runSearch, bodySearch, S, Grid, fmtHex, selectHex, setPicked, openMap, findHeading, idb, initWelcome, rememberFiles };
+window.__hexmap = { Tiles, runSearch, bodySearch, S, Grid, fmtHex, selectHex, setPicked, openMap, findHeading, idb, initWelcome, rememberFiles };
 
 initWelcome();
 })();

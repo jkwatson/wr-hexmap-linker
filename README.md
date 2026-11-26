@@ -15,7 +15,11 @@ It was built for the *Game Master's Guide to the Western Reaches* (Shadowdark RP
 3. Keyed hexes are tinted. Hover a hex for its name. Hexes without an entry list the nearest keyed hexes.
 4. Press `/` to search. A name (`wyvern`) lists matching hexes first, then every place in the book's text that mentions it, grouped by hex entry with a snippet. A hex number (`1341`) jumps to that hex and lists the entries that refer to it. Picking a text result highlights the matches on the page. Other keys: `+` `-` `0` to zoom, `[` `]` to turn pages.
 
-After the first visit, **Reopen** loads a copy saved in your browser's storage, along with the book's extracted text (about 1 MB) for search. **Forget saved copy** deletes it.
+After the first visit, **Reopen** loads a copy saved in your browser's storage, along with the book's extracted text (about 1 MB) for search.
+
+Very large maps (over ~20 megapixels, like the 140 MP Western Reaches GM map) are cut into a tile pyramid the first time they're opened. This takes a few seconds and stores about 40 MB in the browser. After that, only the tiles on screen are decoded. The map then needs tens of MB of memory instead of hundreds, so it works on a tablet, and Reopen is nearly instant. Tiling works on baseline JPEGs with a restart marker at every row band, which large-map exports usually have; other images are loaded whole.
+
+The built-in maps open at a sensible spot: the Reaches at the City of Masks (1334), Morzomotha at its entrance tunnel (M501). Press `0` to see the whole map. **Forget saved copy** deletes it.
 
 The app also works offline: download the repo and open `index.html` directly from disk.
 

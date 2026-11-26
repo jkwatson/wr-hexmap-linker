@@ -83,6 +83,9 @@ code { font-family: ui-monospace, Consolas, monospace; font-size: .9em; backgrou
 #viewport.calibrating { cursor: crosshair; }
 #stage { position: absolute; left: 0; top: 0; transform-origin: 0 0; will-change: transform; }
 #map-low { position: absolute; left: 0; top: 0; display: none; }
+#map-bg { position: absolute; left: 0; top: 0; }
+#map-tiles { position: absolute; left: 0; top: 0; }
+#map-tiles img.tile { position: absolute; display: block; max-width: none; user-select: none; -webkit-user-drag: none; }
 .lod-low #map-low { display: block; }
 .lod-low #map-img { visibility: hidden; }
 #map-img { display: block; user-select: none; -webkit-user-drag: none; }
