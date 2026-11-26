@@ -6,6 +6,7 @@
 //   shiftOdd: true  -> odd columns (flat) / odd rows (pointy) are the shifted ones.
 // Hex ids are column*100 + row, e.g. column 6 row 43 -> "643".
 // prefix: the letter in front of bookmark ids that belong to this map ("" for none; e.g. "M" for M010).
+// updated: when the grid last changed; calibrations a user saved before this are discarded.
 window.HEXMAP_PRESETS = [
   {
     name: "Western Reaches GM Map (A0)",
@@ -22,17 +23,19 @@ window.HEXMAP_PRESETS = [
     },
   },
   {
-    // No numbers are printed on this map; fitted against the book's numbered version.
+    // No numbers are printed on this map. Spacing measured from its grid lines; numbering
+    // matched to the book's numbered version (and its 23 keyed hexes).
     name: "Morzomotha (Western Reaches underworld)",
     width: 4500,
     height: 3348,
+    updated: "2026-11-26T20:05:00Z",
     grid: {
       orientation: "flat",
       shiftOdd: false,   // even columns sit half a hex lower
-      ox: 306.5,
-      oy: -112.8,
-      dx: 243.2,
-      dy: 290.9,
+      ox: 289,
+      oy: -23.2,
+      dx: 244.5,
+      dy: 282.2,
       prefix: "M",
     },
   },

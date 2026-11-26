@@ -39,6 +39,8 @@ Add it to `presets.js` with the image's width and height. Pull requests welcome.
 
 Plain HTML, CSS and JS with no build step. PDF.js is vendored in `vendor/`; see `vendor/README.md`.
 
+`index.html` loads each file as `name.js?v=<content hash>` so browsers never mix stale and fresh files after a deploy. Run `python tools/stamp-assets.py` before committing changes to any JS or CSS file. `python tools/stamp-assets.py --check` exits non-zero if the hashes are stale.
+
 ## License
 
 Apache-2.0, see `LICENSE` and `NOTICE`. Bundles PDF.js (Apache-2.0, Mozilla).

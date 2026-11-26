@@ -321,8 +321,16 @@ async function loadImage(file) {
   await buildLowRes(file);
   el.svg.setAttribute("width", S.img.w); el.svg.setAttribute("height", S.img.h);
   el.svg.setAttribute("viewBox", `0 0 ${S.img.w} ${S.img.h}`);
-  const saved = store.get("grid." + S.mapKey, null);
-  const preset = (window.HEXMAP_PRESETS || []).find((p) => p.width === S.img.w && p.height === S.img.h);
+  // A saved calibration wins unless the matching preset was updated after it was saved
+  // (e.g. a calibration made before a preset existed, or against an older preset).
+  let saved = store.get("grid." + S.mapKey, null);
+  const preset = (window.HEXMAP_PRESETS || []).find((p) => p.width === S.img.w && p.height === S.img.h) || null;
+  if (saved && preset && (saved.savedAt || 0) < Date.parse(preset.updated || 0)) {
+    localStorage.removeItem("hexmap.grid." + S.mapKey);
+    saved = null;
+  }
+  S.preset = preset;
+  S.gridCustom = !!saved;
   S.grid = saved || (preset && { ...preset.grid }) || null;
 }
 
@@ -529,7 +537,7 @@ function updateStatus() {
   const T = S.text;
   const textNote = !S.reconciled ? " · checking headings…"
     : T && T.doc === S.pdf && !T.ready ? ` · indexing text ${Math.round((T.progress || 0) * 100)}%` : "";
-  setStatus(`${S.entries.size} keyed hexes` + (other.length ? ` · ${other.length} more on ${maps > 1 ? "other maps" : "another map"}` : "") + textNote);
+  setStatus((S.gridCustom && S.preset ? "Custom grid · " : "") + `${S.entries.size} keyed hexes` + (other.length ? ` · ${other.length} more on ${maps > 1 ? "other maps" : "another map"}` : "") + textNote);
 }
 
 function drawKeyed() {
@@ -1104,12 +1112,13 @@ function startCalibration() {
   cal.shift.value = g && !g.shiftOdd ? "even" : "odd";
   cal.prefix.value = g ? g.prefix || "" : "";
   updateCalibUI();
+  $("#cal-preset").hidden = !(S.preset && S.gridCustom);
   $("#calib").hidden = false;
   el.viewport.classList.add("calibrating");
   setStatus("Calibrating: click the center of a hex");
 }
 function endCalibration(saveIt) {
-  if (saveIt && S.grid) store.set("grid." + S.mapKey, S.grid);
+  if (saveIt && S.grid) { S.grid = { ...S.grid, savedAt: Date.now() }; store.set("grid." + S.mapKey, S.grid); S.gridCustom = true; }
   else S.grid = S.calib && S.calib.prev;
   S.calib = null;
   $("#calib").hidden = true;
@@ -1171,6 +1180,12 @@ for (const k of ["orient", "shift"]) cal[k].addEventListener("change", updateCal
 cal.prefix.addEventListener("input", updateCalibUI);
 $("#cal-reset").onclick = () => { S.calib.points = []; updateCalibUI(); };
 $("#cal-cancel").onclick = () => endCalibration(false);
+$("#cal-preset").onclick = () => {
+  localStorage.removeItem("hexmap.grid." + S.mapKey);
+  S.gridCustom = false;
+  S.calib.prev = { ...S.preset.grid };
+  endCalibration(false);
+};
 cal.save.onclick = () => endCalibration(true);
 $("#btn-calibrate").onclick = () => { if (!S.calib) startCalibration(); };
 
