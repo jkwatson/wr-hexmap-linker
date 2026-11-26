@@ -21,4 +21,19 @@ window.HEXMAP_PRESETS = [
       prefix: "",
     },
   },
+  {
+    // No numbers are printed on this map; fitted against the book's numbered version.
+    name: "Morzomotha (Western Reaches underworld)",
+    width: 4500,
+    height: 3348,
+    grid: {
+      orientation: "flat",
+      shiftOdd: false,   // even columns sit half a hex lower
+      ox: 306.5,
+      oy: -112.8,
+      dx: 243.2,
+      dy: 290.9,
+      prefix: "M",
+    },
+  },
 ];
